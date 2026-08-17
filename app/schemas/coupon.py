@@ -12,7 +12,7 @@ class CouponBase(BaseModel):
     valid_from: Optional[datetime] = None
     valid_to: Optional[datetime] = None
     usage_limit: Optional[int] = None
-    user_usage_limit: int = 1
+    user_usage_limit: Optional[int] = 1
     app_restriction: str = "global"
     application_id: Optional[str] = None
     restricted_items: Optional[Any] = None
