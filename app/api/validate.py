@@ -18,5 +18,5 @@ def validate_coupon_endpoint(
     """
     Validates coupon and logs a pending checkout usage context.
     """
-    result = validate_coupon(db, request)
+    result = validate_coupon(db, request, client_app=client_app)
     return result

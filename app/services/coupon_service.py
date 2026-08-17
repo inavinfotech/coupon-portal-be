@@ -8,7 +8,7 @@ import logging
 
 logger = logging.getLogger("coupon-service")
 
-def validate_coupon(db: Session, request: ValidateCouponRequest) -> dict:
+def validate_coupon(db: Session, request: ValidateCouponRequest, client_app = None) -> dict:
     """
     Validates coupon code, subtotal, and cart constraints.
     """
@@ -16,7 +16,7 @@ def validate_coupon(db: Session, request: ValidateCouponRequest) -> dict:
     if not coupon:
         raise CouponNotFoundException(request.code)
         
-    is_valid, discount_amount, message = validate_coupon_rules(db, coupon, request)
+    is_valid, discount_amount, message = validate_coupon_rules(db, coupon, request, client_app=client_app)
     
     # Create or update a pending usage record to track user checkout intent
     if is_valid:

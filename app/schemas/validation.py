@@ -9,7 +9,6 @@ class CartItem(BaseModel):
 class ValidateCouponRequest(BaseModel):
     code: str
     user_id: str
-    app: Optional[str] = "global"  # e.g., "store", "lms"
     subtotal: float
     items: Optional[List[CartItem]] = None
 

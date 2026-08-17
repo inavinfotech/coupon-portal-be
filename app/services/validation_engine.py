@@ -11,7 +11,8 @@ logger = logging.getLogger("coupon-service")
 def validate_coupon_rules(
     db: Session,
     coupon: Coupon,
-    request: ValidateCouponRequest
+    request: ValidateCouponRequest,
+    client_app = None
 ) -> tuple[bool, float, str]:
     """
     Validates rules for a coupon and returns (is_valid, discount_amount, message).
@@ -46,12 +47,17 @@ def validate_coupon_rules(
     if request.subtotal < coupon.min_order_amount:
         return False, 0.0, f"Subtotal is less than minimum required amount of {coupon.min_order_amount}"
 
-    # 5. Check app restrictions
-    req_app = request.app.lower() if request.app else "global"
-    coupon_app = coupon.app_restriction.lower() if coupon.app_restriction else "global"
-    
-    if coupon_app != "global" and req_app != "global" and coupon_app != req_app:
-        return False, 0.0, f"Coupon is only valid for {coupon.app_restriction} checkouts"
+    # 5. Check app restrictions (standalone app_id validation)
+    coupon_app = coupon.app_restriction
+    if coupon_app and coupon_app.lower() != "global":
+        allowed = False
+        # Match client_app's ID or API Key
+        if client_app:
+            if str(client_app.id) == coupon_app or client_app.api_key == coupon_app:
+                allowed = True
+            
+        if not allowed:
+            return False, 0.0, "Coupon is only valid for authorized application checkouts"
 
     # 6. Check per-user limit
     user_usages = db.query(CouponUsage).filter(
