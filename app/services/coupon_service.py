@@ -12,7 +12,8 @@ def validate_coupon(db: Session, request: ValidateCouponRequest, client_app = No
     """
     Validates coupon code, subtotal, and cart constraints.
     """
-    coupon = db.query(Coupon).filter(Coupon.code == request.code).first()
+    code_upper = request.code.strip().upper() if request.code else ""
+    coupon = db.query(Coupon).filter(Coupon.code == code_upper).first()
     if not coupon:
         raise CouponNotFoundException(request.code)
         
