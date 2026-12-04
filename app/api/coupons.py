@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.db.session import get_db
@@ -10,13 +11,25 @@ router = APIRouter()
 
 @router.get("/", response_model=List[CouponResponse])
 def list_coupons(
+    response: Response,
+    skip: int = 0,
+    limit: int = 100,
+    search: Optional[str] = None,
+    app_restriction: Optional[str] = None,
     db: Session = Depends(get_db),
-    auth: bool = Depends(verify_dashboard_auth)
+    auth=Depends(verify_dashboard_auth),
 ):
     """
-    List all coupons.
+    List coupons with optional pagination and filtering.
     """
-    return db.query(Coupon).order_by(Coupon.created_at.desc()).all()
+    query = db.query(Coupon)
+    if search:
+        term = f"%{search.strip()}%"
+        query = query.filter(or_(Coupon.code.ilike(term), Coupon.description.ilike(term)))
+    if app_restriction and app_restriction != "ALL":
+        query = query.filter(Coupon.app_restriction == app_restriction)
+    response.headers["X-Total-Count"] = str(query.count())
+    return query.order_by(Coupon.created_at.desc()).offset(skip).limit(limit).all()
 
 @router.get("/{coupon_id}", response_model=CouponResponse)
 def get_coupon(

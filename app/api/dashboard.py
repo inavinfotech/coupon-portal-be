@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import case, func
 from app.db.session import get_db
 from app.auth.deps import verify_dashboard_auth
 from app.models.coupon import Coupon
@@ -12,23 +12,24 @@ router = APIRouter()
 @router.get("/summary", tags=["Dashboard"])
 def get_dashboard_summary(
     db: Session = Depends(get_db),
-    auth: bool = Depends(verify_dashboard_auth)
+    auth=Depends(verify_dashboard_auth)
 ):
     """
-    Returns metrics and historical usage charts for the dashboard dashboard.
+    Returns metrics and historical usage charts for the dashboard.
     """
-    # 1. Basic counts
-    total_coupons = db.query(Coupon).count()
-    active_coupons = db.query(Coupon).filter(Coupon.is_active == True).count()
-    
-    # Usages metrics
-    total_usages = db.query(CouponUsage).filter(CouponUsage.status == "claimed").count()
-    
-    # Total discount value saved
-    total_saved_query = db.query(func.sum(CouponUsage.discount_amount)).filter(
-        CouponUsage.status == "claimed"
-    ).scalar()
-    total_saved = round(total_saved_query or 0.0, 2)
+    coupon_agg = db.query(
+        func.count(Coupon.id),
+        func.coalesce(func.sum(case((Coupon.is_active == True, 1), else_=0)), 0),
+    ).one()
+    total_coupons = int(coupon_agg[0] or 0)
+    active_coupons = int(coupon_agg[1] or 0)
+
+    usage_agg = db.query(
+        func.count(CouponUsage.id),
+        func.coalesce(func.sum(CouponUsage.discount_amount), 0.0),
+    ).filter(CouponUsage.status == "claimed").one()
+    total_usages = int(usage_agg[0] or 0)
+    total_saved = round(float(usage_agg[1] or 0.0), 2)
     
     # 2. Coupon usages over the last 30 days
     thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)

@@ -1,5 +1,6 @@
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+from app.shared.sqlite import configure_sqlite_engine
 import os
 import logging
 
@@ -22,17 +23,11 @@ elif SQLALCHEMY_DATABASE_URL.startswith("sqlite:///./"):
 logger = logging.getLogger("coupon-service")
 logger.info(f"Connecting to database: {SQLALCHEMY_DATABASE_URL}")
 
-# Create SQLAlchemy engine
+# Create SQLAlchemy engine & apply WAL/busy_timeout/FK pragmas
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
 )
-
-# Enable foreign key enforcement for SQLite
-@event.listens_for(engine, "connect")
-def set_sqlite_pragma(dbapi_connection, connection_record):
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
+configure_sqlite_engine(engine)
 
 # Create SessionLocal class
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

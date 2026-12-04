@@ -5,7 +5,12 @@ from app.db.session import get_db
 from app.auth.deps import verify_dashboard_auth
 from app.auth.security import generate_api_key, generate_api_secret, get_secret_hash
 from app.models.application import Application
-from app.schemas.application import ApplicationResponse, ApplicationCreate, AppStatusUpdate
+from app.schemas.application import (
+    ApplicationResponse,
+    ApplicationCreate,
+    ApplicationUpdate,
+    AppStatusUpdate,
+)
 
 router = APIRouter()
 
@@ -68,6 +73,41 @@ def update_application_status(
     db.commit()
     db.refresh(app)
     return app
+
+
+@router.put("/{app_id}", response_model=ApplicationResponse)
+def update_application(
+    app_id: str,
+    payload: ApplicationUpdate,
+    db: Session = Depends(get_db),
+    auth=Depends(verify_dashboard_auth),
+):
+    app = db.query(Application).filter(Application.id == app_id, Application.deleted_at == None).first()
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(app, k, v)
+    db.commit()
+    db.refresh(app)
+    return app
+
+
+@router.post("/{app_id}/regenerate-secret", response_model=ApplicationResponse)
+def regenerate_secret(
+    app_id: str,
+    db: Session = Depends(get_db),
+    auth=Depends(verify_dashboard_auth),
+):
+    app = db.query(Application).filter(Application.id == app_id, Application.deleted_at == None).first()
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    plain_secret = generate_api_secret()
+    app.api_secret = get_secret_hash(plain_secret)
+    db.commit()
+    db.refresh(app)
+    resp = ApplicationResponse.model_validate(app)
+    resp.api_secret = plain_secret
+    return resp
 
 @router.delete("/{app_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_application(

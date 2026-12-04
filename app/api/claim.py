@@ -18,5 +18,5 @@ def claim_coupon_endpoint(
     """
     Logs final status of coupon usage as claimed upon payment verification.
     """
-    result = claim_coupon(db, request)
+    result = claim_coupon(db, request, client_app=client_app)
     return result
