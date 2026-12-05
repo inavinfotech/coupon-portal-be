@@ -119,6 +119,7 @@ def apply_standard_middleware(
         allow_credentials=allow_creds,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Total-Count"],
     )
 
     @app.exception_handler(Exception)

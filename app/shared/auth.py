@@ -252,6 +252,35 @@ async def _http_request_async(
     return await asyncio.to_thread(_http_request_sync, method, url, req_headers, body)
 
 
+def _normalize_roles(user_obj: Dict[str, Any]) -> List[str]:
+    raw_roles = user_obj.get("roles")
+    if raw_roles is None:
+        raw_role = user_obj.get("role")
+        raw_roles = [raw_role] if raw_role else []
+    roles: List[str] = []
+    for r in raw_roles:
+        name = r.get("name") if isinstance(r, dict) else r
+        if name is not None and str(name).strip():
+            roles.append(str(name).strip())
+    return roles
+
+
+def get_sso_required_roles() -> Optional[set[str]]:
+    """Return lowercased required roles for SSO portal access (default {'admin'}).
+    Set SSO_REQUIRED_ROLES=* to allow any authenticated SSO user.
+    """
+    raw = os.getenv("SSO_REQUIRED_ROLES", "admin").strip()
+    if not raw or raw == "*":
+        return None
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
+def _has_required_role(roles: List[str], required: Optional[set[str]]) -> bool:
+    if not required:
+        return True
+    return any(r.lower() in required for r in roles)
+
+
 async def authenticate_sso_user(email: str, password: str) -> Dict[str, Any]:
     base = os.getenv("PORTAL_USER_URL", "http://127.0.0.1:5004/api/v1").rstrip("/")
     api_key = os.getenv("PORTAL_USER_API_KEY", "")
@@ -279,8 +308,14 @@ async def authenticate_sso_user(email: str, password: str) -> Dict[str, Any]:
         if isinstance(me_data, dict) and me_data.get("email"):
             user_info = me_data
 
-    roles = user_info.get("roles") or ["user"]
-    role_names = [r.get("name") if isinstance(r, dict) else str(r) for r in roles]
+    role_names = _normalize_roles(user_info)
+    required_roles = get_sso_required_roles()
+    if not _has_required_role(role_names, required_roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: administrator role required",
+        )
+
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -297,6 +332,7 @@ async def authenticate_sso_user(email: str, password: str) -> Dict[str, Any]:
 
 
 async def verify_sso_token(token: str) -> Optional[Dict[str, Any]]:
+    required_roles = get_sso_required_roles()
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = time.monotonic()
     with _SSO_CACHE_LOCK:
@@ -305,7 +341,8 @@ async def verify_sso_token(token: str) -> Optional[Dict[str, Any]]:
             user_obj, expires_at = cached
             if now < expires_at:
                 _SSO_TOKEN_CACHE.move_to_end(digest)
-                return user_obj
+                cached_roles = user_obj.get("roles") or []
+                return user_obj if _has_required_role(cached_roles, required_roles) else None
             _SSO_TOKEN_CACHE.pop(digest, None)
 
     base = os.getenv("PORTAL_USER_URL", "http://127.0.0.1:5004/api/v1").rstrip("/")
@@ -320,8 +357,10 @@ async def verify_sso_token(token: str) -> Optional[Dict[str, Any]]:
     if status_code != 200 or not data.get("valid", True):
         return None
     user_data = data.get("user") or data
-    roles = user_data.get("roles") or [user_data.get("role", "admin")]
-    role_names = [r.get("name") if isinstance(r, dict) else str(r) for r in roles]
+    role_names = _normalize_roles(user_data)
+    if not _has_required_role(role_names, required_roles):
+        return None
+
     normalized = {
         "id": str(user_data.get("id") or user_data.get("sub") or ""),
         "email": user_data.get("email") or user_data.get("sub") or "",
