@@ -8,7 +8,7 @@ import urllib.request
 from collections import OrderedDict
 from threading import Lock
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import text
@@ -192,11 +192,46 @@ def _http_request_sync(method: str, url: str, headers: Dict[str, str], body: Opt
         return exc.code, detail
 
 
-async def _http_request_async(method: str, url: str, headers: Dict[str, str], json_body: Optional[dict] = None):
+def _extract_error_detail(data: Any, fallback: str = "SSO authentication failed") -> str:
+    if isinstance(data, dict):
+        detail = data.get("detail")
+    else:
+        detail = data
+
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()
+    if isinstance(detail, list):
+        messages = []
+        for item in detail:
+            if isinstance(item, str) and item.strip():
+                messages.append(item.strip())
+            elif isinstance(item, dict):
+                msg = item.get("msg") or item.get("message")
+                if msg:
+                    messages.append(str(msg))
+        if messages:
+            return "; ".join(messages)
+    if isinstance(detail, dict):
+        msg = detail.get("msg") or detail.get("message")
+        if msg:
+            return str(msg)
+    return fallback
+
+
+async def _http_request_async(
+    method: str,
+    url: str,
+    headers: Dict[str, str],
+    json_body: Optional[dict] = None,
+    form_data: Optional[dict] = None,
+):
     if httpx is not None:
         async with httpx.AsyncClient(timeout=8.0) as client:
             if method == "POST":
-                resp = await client.post(url, headers=headers, json=json_body)
+                if form_data is not None:
+                    resp = await client.post(url, headers=headers, data=form_data)
+                else:
+                    resp = await client.post(url, headers=headers, json=json_body)
             else:
                 resp = await client.get(url, headers=headers)
             try:
@@ -205,10 +240,15 @@ async def _http_request_async(method: str, url: str, headers: Dict[str, str], js
                 data = {"detail": resp.text}
             return resp.status_code, data
 
-    body = json.dumps(json_body).encode("utf-8") if json_body is not None else None
     req_headers = dict(headers)
-    if body is not None:
+    if form_data is not None:
+        body = urlencode(form_data).encode("utf-8")
+        req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif json_body is not None:
+        body = json.dumps(json_body).encode("utf-8")
         req_headers["Content-Type"] = "application/json"
+    else:
+        body = None
     return await asyncio.to_thread(_http_request_sync, method, url, req_headers, body)
 
 
@@ -221,19 +261,19 @@ async def authenticate_sso_user(email: str, password: str) -> Dict[str, Any]:
         "POST",
         f"{base}/external/login",
         headers,
-        {"email": email, "password": password},
+        form_data={"username": email, "password": password},
     )
     if status_code != 200:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=data.get("detail") or "SSO authentication failed",
+            detail=_extract_error_detail(data, "SSO authentication failed"),
         )
     token = data.get("access_token")
     user_info = data.get("user") or {}
     if not user_info.get("email"):
         _, me_data = await _http_request_async(
             "GET",
-            f"{base}/external/get-user?email={email}",
+            f"{base}/external/get-user?email={quote(email, safe='')}",
             headers,
         )
         if isinstance(me_data, dict) and me_data.get("email"):
@@ -246,7 +286,7 @@ async def authenticate_sso_user(email: str, password: str) -> Dict[str, Any]:
         "token_type": "bearer",
         "auth_mode": "sso",
         "user": {
-            "id": str(user_info.get("id", "")),
+            "id": str(user_info.get("id") or user_info.get("user_id") or ""),
             "email": user_info.get("email", email),
             "full_name": user_info.get("full_name") or email,
             "role": role_names[0] if role_names else "user",
